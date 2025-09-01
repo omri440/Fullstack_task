@@ -1,0 +1,8 @@
+[sink]
+dispatchers = [
+  { matcher = ["appdb.users"], dispatcher = "table" }
+]
+protocol = "canal-json"
+
+[filter]
+rules = ['appdb.users'] 

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Auth Demo</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="container">
+    <!-- Login -->
+    <h2>Login</h2>
+    <form id="loginForm" novalidate>
+      <input type="email" id="email" placeholder="Email" required />
+      <span id="emailError" class="error"></span>
+
+      <input type="password" id="password" placeholder="Password" required minlength="6" />
+      <span id="passwordError" class="error"></span>
+
+      <button type="submit">Login</button>
+    </form>
+    <div id="response"></div>
+
+    <!-- Register -->
+    <h2>Register</h2>
+    <form id="registerForm" novalidate>
+      <input type="email" id="regEmail" placeholder="Email" required />
+      <span id="regEmailError" class="error"></span>
+
+      <input type="password" id="regPassword" placeholder="Password" required minlength="6" />
+      <span id="regPasswordError" class="error"></span>
+
+      <button type="submit">Register</button>
+    </form>
+    <div id="registerResponse"></div>
+
+    <!-- Protected -->
+    <button id="fetchProfile">Get Profile</button>
+    <div id="profile"></div>
+  </div>
+
+  <script>
+    // ===== Login =====
+    const form = document.getElementById('loginForm');
+    const emailInput = document.getElementById('email');
+    const passwordInput = document.getElementById('password');
+    const emailError = document.getElementById('emailError');
+    const passwordError = document.getElementById('passwordError');
+    const responseDiv = document.getElementById('response');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      let isValid = true;
+      emailError.textContent = "";
+      passwordError.textContent = "";
+      responseDiv.textContent = "";
+
+      if (!emailInput.value || !/\S+@\S+\.\S+/.test(emailInput.value)) {
+        emailError.textContent = "Valid email required";
+        isValid = false;
+      }
+      if (!passwordInput.value || passwordInput.value.length < 6) {
+        passwordError.textContent = "Password must be at least 6 characters";
+        isValid = false;
+      }
+      if (!isValid) return;
+
+      try {
+        const res = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: emailInput.value, password: passwordInput.value })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          localStorage.setItem('token', data.token);
+          responseDiv.textContent = "✅ Login successful!";
+        } else {
+          responseDiv.textContent = "❌ " + data.message;
+        }
+      } catch (err) {
+        responseDiv.textContent = "❌ Error: " + err.message;
+      }
+    });
+
+    // ===== Register =====
+    const regForm = document.getElementById('registerForm');
+    const regEmail = document.getElementById('regEmail');
+    const regPassword = document.getElementById('regPassword');
+    const regEmailError = document.getElementById('regEmailError');
+    const regPasswordError = document.getElementById('regPasswordError');
+    const registerResponse = document.getElementById('registerResponse');
+
+    regForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      regEmailError.textContent = "";
+      regPasswordError.textContent = "";
+      registerResponse.textContent = "";
+
+      if (!regEmail.value || !/\S+@\S+\.\S+/.test(regEmail.value)) {
+        regEmailError.textContent = "Valid email required";
+        return;
+      }
+      if (!regPassword.value || regPassword.value.length < 6) {
+        regPasswordError.textContent = "Password must be at least 6 chars";
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: regEmail.value, password: regPassword.value })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          localStorage.setItem('token', data.token);
+          registerResponse.textContent = "✅ Registered successfully!";
+        } else {
+          registerResponse.textContent = "❌ " + data.message;
+        }
+      } catch (err) {
+        registerResponse.textContent = "❌ Error: " + err.message;
+      }
+    });
+
+    // ===== Protected =====
+    const profileDiv = document.getElementById('profile');
+    document.getElementById('fetchProfile').addEventListener('click', async () => {
+      const token = localStorage.getItem('token');
+      if (!token) {
+        profileDiv.textContent = "❌ No token found, please login/register first.";
+        return;
+      }
+      try {
+        const res = await fetch('/api/profile', {
+          method: 'GET',
+          headers: { 'Authorization': token }
+        });
+        const data = await res.json();
+        if (res.ok) {
+          profileDiv.textContent = "🔒 Protected: " + JSON.stringify(data);
+        } else {
+          profileDiv.textContent = "❌ " + data.message;
+        }
+      } catch (err) {
+        profileDiv.textContent = "❌ Error: " + err.message;
+      }
+    });
+  </script>
+</body>
+</html>

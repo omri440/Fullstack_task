@@ -1,0 +1,179 @@
+version: "3.9"
+
+services:
+  pd:
+    image: pingcap/pd:v7.5.0
+    command:
+      - --name=pd
+      - --data-dir=/data/pd
+      - --client-urls=http://0.0.0.0:2379
+      - --peer-urls=http://0.0.0.0:2380
+      - --advertise-client-urls=http://pd:2379
+      - --advertise-peer-urls=http://pd:2380
+      - --initial-cluster=pd=http://pd:2380
+    volumes:
+      - pd-data:/data/pd
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:2379/pd/api/v1/diagnose/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  tikv:
+    image: pingcap/tikv:v7.5.0
+    depends_on:
+      - pd
+    command:
+      - --addr=0.0.0.0:20160
+      - --advertise-addr=tikv:20160
+      - --pd=http://pd:2379
+      - --data-dir=/data/tikv
+      - --status-addr=0.0.0.0:20180
+    volumes:
+      - tikv-data:/data/tikv
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:20180/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  tidb:
+    image: pingcap/tidb:v7.5.0
+    depends_on:
+      - pd
+      - tikv
+    command:
+      - --store=tikv
+      - --path=pd:2379
+    ports:
+      - "4000:4000"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:10080/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+
+  ticdc:
+    image: pingcap/ticdc:v7.5.0
+    depends_on:
+      - pd
+      - tikv
+      - tidb
+    command: [
+      "/cdc","server",
+      "--addr=0.0.0.0:8300",
+      "--advertise-addr=ticdc:8300",
+      "--pd=http://pd:2379",
+      "--data-dir=/data/ticdc"
+    ]
+    ports:
+      - "8300:8300"
+    volumes:
+      - ticdc-data:/data/ticdc
+      - ./ticdc:/etc/ticdc        # ✅ עכשיו המיפוי ישיר
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8300/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+
+
+  db-init:
+    image: node:18
+    depends_on:
+      tidb:
+        condition: service_healthy
+    volumes:
+      - ./db:/app
+    working_dir: /app
+    entrypoint: >
+      sh -c "npm install bcrypt mysql2 && node generate-init-sql.js"
+    networks:
+      - default
+
+  backend:
+    build: ./backend/server
+    depends_on:
+      tidb:
+        condition: service_healthy
+    environment:
+      - TIDB_HOST=tidb
+      - TIDB_PORT=4000
+      - TIDB_USER=root
+      - TIDB_PASSWORD=
+      - TIDB_DB=appdb
+      - JWT_SECRET=supersecret
+    ports:
+      - "8080:8080"
+    networks:
+      - default
+
+  frontend:
+    build: ./client/public
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - default
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    ports:
+      - "9092:9092"
+      - "9093:9093"
+    environment:
+      CLUSTER_ID: "q1Sh-9_ISia_zwGINzRvyQ"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server=localhost:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  consumer:
+    build: ./consumer
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      - KAFKA_BROKER=kafka:9092
+      - KAFKA_TOPIC=cdc.users
+    restart: always
+  ticdc-init:
+    image: pingcap/ticdc:v7.5.0
+    depends_on:
+      tikv:
+        condition: service_healthy
+      tidb:
+        condition: service_healthy
+      ticdc:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    volumes:
+      - ./ticdc/changefeed-users.toml:/etc/ticdc/changefeed-users.toml
+    entrypoint: >
+      sh -c "/cdc cli changefeed create --server=http://ticdc:8300 --changefeed-id=users-to-kafka --sink-uri=kafka://kafka:9092/cdc.users?protocol=canal-json --config=/etc/ticdc/changefeed-users.toml || true"
+    healthcheck:
+      test: ["CMD-SHELL", "/cdc cli changefeed list --server=http://ticdc:8300 | grep users-to-kafka"]
+      interval: 15s
+      timeout: 20s
+      retries: 5
+
+volumes:
+  pd-data:
+  tikv-data:
+  ticdc-data:
